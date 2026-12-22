@@ -1,0 +1,2 @@
+[functions.recordar]
+verify_jwt = false

@@ -1,0 +1,5 @@
+*.p12
+*.pem
+privado/
+android/.gradle/
+android/**/build/

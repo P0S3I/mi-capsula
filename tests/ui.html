@@ -1,0 +1,59 @@
+<!doctype html><meta charset="utf-8"><title>pruebas</title><iframe id="f" style="width:390px;height:844px;border:0"></iframe><pre id="r"></pre>
+<script src="/web/core.js"></script><script src="core.test.js"></script>
+<script>
+const out = [document.title], ok = (c, m) => out.push((c ? 'OK    ' : 'FALLA ') + m), wait = (t) => new Promise((r) => setTimeout(r, t));
+const cloud = { row: null, race: null, off: false, calls: 0 };
+const res = (s, b) => ({ ok: s < 300, status: s, text: async () => (b === undefined ? '' : JSON.stringify(b)) });
+async function mock(url, o) {
+  if (cloud.off) throw new TypeError('sin red'); cloud.calls++; const b = o.body && JSON.parse(o.body), p = url.replace('https://x.supabase.co', '');
+  if (p.includes('token?grant_type=password')) return b.password === 'correcta1' ? res(200, { access_token: 'a', refresh_token: 'r', expires_in: 3600, user: { id: 'u1', email: b.email } }) : res(400, { error_code: 'invalid_credentials' });
+  if (p.startsWith('/rest/v1/tracker')) {
+    if (o.method === 'GET') { const r = cloud.row ? [structuredClone(cloud.row)] : []; if (cloud.race) { cloud.race(); cloud.race = null; } return res(200, r); }
+    if (o.method === 'POST') { if (cloud.row) return res(409, {}); cloud.row = { data: b.data, rev: 1 }; return res(201); }
+    if (+p.match(/rev=eq\.(\d+)/)[1] !== cloud.row.rev) return res(200, []); cloud.row = { data: b.data, rev: b.rev }; return res(200, [cloud.row]);
+  }
+  return res(204);
+}
+let W, D, html;
+async function open(ls) {
+  localStorage.clear(); for (const k in ls) localStorage.setItem(k, ls[k]);
+  html ||= (await (await fetch('/web/index.html')).text()).replace(/<meta http-equiv[^>]*>/, '').replace('<head>', '<head><base href="/web/">').replace('<script src="config.js"><\/script>', '<script>if(parent.droid)window.Android=parent.droid;window.fetch=(u,o)=>parent.mock(String(u),o);const CONFIG={url:"https://x.supabase.co",anon:"k",vapid:"k"};window.onerror=(m)=>parent.out.push("FALLA error: "+m)<\/script>');
+  f.srcdoc = html; await new Promise((r) => (f.onload = r)); W = f.contentWindow; D = f.contentDocument; await wait(60);
+}
+const q = (s) => D.querySelector(s), click = async (s) => { q(s).click(); await wait(40); }, text = (s) => q(s).textContent.replace(/\s+/g, ' ');
+const type = async (id, v) => { const e = D.getElementById(id); e.value = v; e.dispatchEvent(new W.Event('input', { bubbles: true })); e.dispatchEvent(new W.Event('change', { bubbles: true })); await wait(40); };
+const act = (a, v) => `[data-a="${a}"]${v ? `[data-v="${v}"]` : ''}`, dump = () => ({ ...localStorage }), send = async (id) => { q('#' + id).requestSubmit(); await wait(120); };
+const T = Core.key(new Date()), Y = Core.addDays(T, -1);
+(async () => { try {
+  await open({}); ok(text('h1') === 'Retoma donde te quedaste', 'primer uso');
+  await send('start'); ok(!!q('#start') && text('#toast').includes("peso"), "no deja guardar sin peso");
+  await type("s-kg", 60); ok(text("#sr").includes("de 30 a 60 mg al día") && text("#sr").includes("7200 a 9000"), "rango por peso: " + text("#sr")); await send("start"); ok(!!q("#start") && text("#toast").includes("receta"), "no inventa la dosis");
+  await type("s-dose", 80); ok(text("#sd").includes("más que lo habitual"), "avisa dosis alta"); await type("s-dose", 20); ok(text("#sd").includes("menos"), "avisa dosis baja"); await type("s-dose", 40); ok(text("#st").includes("180 días"), "meta por peso"); await click(act("per", "150")); ok(text("#st").includes("225 días"), "150 por kilo");
+  await send("start"); await click(act("tab", "aj")); await type("kg", 70); let c0 = JSON.parse(localStorage["capsula.datos"]).cfg; ok(c0.goal === 10500 && c0.per === 150, "cambiar el peso recalcula la meta"); await type("goal", 8000); await type("kg", 65); c0 = JSON.parse(localStorage["capsula.datos"]).cfg; ok(c0.goal === 8000 && c0.kg === 65, "respeta la meta manual");
+  await open({}); await click(act("per", "x")); await type("s-goal", 180); await click(act('unit', 'días')); await type('s-dose', 40); await type('s-days', 62); ok(text('#st').includes('2480 mg') && text('#st').includes('118'), 'meta en días: ' + text('#st'));
+  await send('start'); ok(text('.pill').includes('34') && text('dl').includes('118'), 'avance inicial');
+  await click(act('take')); ok(text('h1') === 'Listo por hoy' && text('.pill').includes('35') && text('dl').includes('117'), 'marcar la dosis');
+  await click(act('undo')); ok(text('dl').includes('118') && !!q(act('take')), 'deshacer');
+  await click(act('today', '5')); await click(act('take')); ok(text('dl').includes('2525'), 'dosis distinta solo hoy'); await click(act('undo')); await click(act('skip')); ok(text('.card').includes('No tomes doble'), 'omitir'); await click(act('undo'));
+  await click(act('tab', 'cal')); await click(act('pick', T)); await click(act('dayT')); await click(act('dayDose', '-5')); ok(text('.pick').includes('35 mg'), 'editar un día'); await click(act('dayX')); ok(!q('.day.taken'), 'quitar registro');
+  const L = JSON.parse(localStorage['capsula.datos']); L.cfg.start = Core.addDays(T, -3); L.log = {}; await open({ 'capsula.datos': JSON.stringify(L) }); ok(!!q(act('gapT', Y)), 'avisa de un día sin marcar'); await click(act('gapM', Y)); ok(!q(act('gapM', Y)) && !!q('.gap'), 'marca ese día y pasa al anterior');
+  await click(act('tab', 'aj')); await type('goal', 'abc'); await type('goal', 6000); await type('hora', '21:30'); await click(act('mode', 'alarma')); await click(act('dose', '5')); let c = JSON.parse(localStorage['capsula.datos']).cfg; ok(c.goal === 6000 && c.time === '21:30' && c.mode === 'alarma' && c.dose === 45, 'ajustes');
+  await type('mail', 'a@b.co'); await type('pass', 'incorrecta'); await send('acc'); ok(text('#toast').includes('no coinciden'), 'contraseña mala');
+  await type('mail', 'a@b.co'); await type('pass', 'correcta1'); await send('acc'); q(':focus')?.blur(); ok(cloud.row && cloud.row.data.cfg.dose === 45, 'el celular sube sus datos'); const A1 = dump();
+  await open({}); await type('mail', 'a@b.co'); await type('pass', 'correcta1'); await send('acc'); ok(!!q('.pill') && text('.card').includes('45 mg'), 'el iPad recibe lo mismo'); await click(act('take')); await wait(80); ok(cloud.row.data.log[T].mg === 45, 'el iPad marca y sube'); const B1 = dump();
+  await open(A1); await wait(80); ok(text('h1') === 'Listo por hoy', 'el celular lo ve marcado');
+  cloud.off = true; await click(act('undo')); await wait(60); await click(act('skip')); await wait(60); const A2 = dump(); ok(text('h1') === 'Mañana sigues', 'funciona sin internet');
+  cloud.off = false; await open(A2); await wait(80); ok(cloud.row.data.log[T].mg === 0, 'sube al volver internet');
+  cloud.race = () => { const d = structuredClone(cloud.row.data); d.log['2026-01-05'] = { mg: 20, t: Date.now() }; cloud.row = { data: d, rev: cloud.row.rev + 1 }; };
+  await click(act('undo')); await wait(150); ok(cloud.row.data.log['2026-01-05'] && cloud.row.data.log[T].mg === null, 'dos dispositivos a la vez: no se pierde nada');
+  const n = cloud.calls; await click(act('tab', 'av')); await wait(80); ok(cloud.calls === n && text('#side').includes('constancia'), 'avance');
+  await click(act('tab', 'aj')); const bak = localStorage['capsula.datos']; await click(act('wipeAsk')); await click(act('wipeYes')); await wait(100); ok(!!q('#start') && !cloud.row.data.cfg, 'borrar todo'); 
+  await open(B1); await wait(100); ok(!!q('#start'), 'el borrado llega al otro dispositivo');
+  const dt = new W.DataTransfer(); dt.items.add(new W.File([bak], 'r.json')); q('#file').files = dt.files; q('#file').dispatchEvent(new W.Event('change', { bubbles: true })); await wait(150); ok(!!q('.pill') && cloud.row.data.cfg.goal === 6000, 'restaurar respaldo');
+  let rem, pend = JSON.stringify([{ day: T, t: Date.now() }]); window.droid = { setReminder: (j) => (rem = JSON.parse(j)), takePending: () => { const p = pend; pend = "[]"; return p; }, canRemind: () => true, askPermission() {}, saveFile() {} };
+  L.log = {}; L.cfg.mode = "alarma"; L.cfg.time = "08:15"; await open({ "capsula.datos": JSON.stringify(L) }); ok(text("h1") === "Listo por hoy" && rem.done === T && rem.alarm && rem.time === "08:15", "Android: marcada desde la alarma y sin volver a sonar"); await click(act("undo")); ok(rem.done === "" && rem.on, "Android: deshacer reactiva la alarma"); await click(act("tab", "aj")); await click(act("mode", "no")); ok(rem.on === false, "Android: quitar recordatorio");
+  ok(D.body.scrollWidth <= 390, 'sin desborde lateral');
+  } catch (e) { out.push('FALLA ' + e.stack); }
+  r.textContent = out.join('\n') + '\nFIN'; localStorage.clear();
+})();
+</script>
